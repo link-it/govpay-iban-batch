@@ -1,5 +1,9 @@
 2026-12-09  Giuliano Pintori <pintori@link.it>
 
+	* [Rilascio] Versione 2.0.1 per la linea GovPay 3.10. Note di rilascio,
+	con la sezione Compatibilita' per chi aggiorna dalla 2.0.0, in
+	RELEASE_NOTES.md.
+
 	* [Build] Correzione: le release usano il token automatico del workflow
 	(github.token) al posto del secret GH_TOKEN, che e' vuoto. Con il secret
 	vuoto l'upload dei report della scansione dell'immagine falliva (gh exit

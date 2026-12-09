@@ -1,5 +1,60 @@
 # Release Notes
 
+## 2.0.1 — 2026-12-09
+
+Release della linea GovPay 3.10. Oltre alla verifica degli IBAN, il batch confronta l'anagrafica degli Enti Creditori di pagoPA con GovPay e aggiorna le cache lette dalla console. Contiene inoltre la notifica via mail dei report, i metadati Spring Batch persistenti, il supporto a SQL Server e diverse correzioni. Chi aggiorna dalla 2.0.0 deve leggere la sezione *Compatibilità*.
+
+### Funzionalità
+- Verifica dell'anagrafica degli Enti Creditori (#15): lo step `ecSyncAcquisitionStep` confronta gli EC dell'intermediario su pagoPA con la tabella `domini` (ragione sociale, aux digit, segregation code, CBILL, stazione).
+- Cache per la console (#16): il batch aggiorna `pagopa_iban_cache` e `pagopa_ec_cache`, lette dalla console. Due step di pulizia (`cleanupStaleIbanCacheStep`, `cleanupStaleEntiCreditoriStep`) tolgono le righe che pagoPA non restituisce più. Girano solo se l'acquisizione è terminata correttamente, quindi un disservizio di pagoPA non svuota le cache.
+- Notifica via mail dei report (#26): la mail parte solo se la verifica è terminata correttamente e c'è almeno un report con dati, e riporta il numero di IBAN per esito, in totale e per intermediario. Configurazione con le property `govpay.report.*` e le variabili `GOVPAY_REPORT_*`.
+- Metriche dei batch (serie `govpay_batch_*` su `/actuator/prometheus`) e cluster-id del nodo: senza `govpay.batch.cluster-id` si usa il nome dell'host.
+- Transaction ID e Correlation ID in ogni riga di log e nei parametri delle esecuzioni, propagati anche ai thread delle partizioni.
+- Livelli di log modificabili a runtime dalla riga `log_level` della tabella `configurazione`.
+- `govpay.batch.enabled=false` spegne lo scheduler interno; `/run` e il profilo cron restano disponibili.
+
+### Correzioni
+- Stato degli IBAN pagoPA (#28): gli IBAN attivi risultavano non attivi, perché pagoPA restituisce `ATTIVO`/`DISATTIVO` e non `ENABLED`.
+- Paginazione delle API di backoffice pagoPA: le pagine sono numerate da 0, e i primi IBAN o EC di ogni intermediario andavano persi. Il default di `govpay.batch.page-size` passa da 1000 a 100, il massimo ammesso da pagoPA.
+- Report CSV: un record per riga, codifica UTF-8, intestazione, nessun file vuoto per gli intermediari senza IBAN.
+- Un intermediario senza connettore di backoffice EC non fa più fallire il job: viene escluso con un warning.
+- Riepilogo di fine job per intermediario di nuovo stampato nel log.
+- `DELETE /api/batch/executions/{id}` con un id inesistente risponde 404 invece di 500.
+- Tolto il `RunIdIncrementer`: con Spring Batch 6 faceva perdere i parametri ClusterID, TriggerType e CorrelationID.
+
+### Database
+- I metadati Spring Batch sono persistenti su database (JobRepository JDBC). Sono quindi effettivi la guardia anti-concorrenza fra nodi, `govpay.batch.stale-threshold-minutes` e gli endpoint di console del batch.
+- Schemi Spring Batch presi senza modifiche da `spring-batch-core` (`/opt/sql/spring-batch` nell'immagine) e svecchiamento da govpay-common (`/opt/sql/cleanup/spring-batch-cleanup.sh -d <data>`).
+- Isolamento delle transazioni `READ_COMMITTED`, come il core GovPay (#40).
+- `spring.jpa.open-in-view=false`.
+
+### Docker
+- Supporto a SQL Server (`GOVPAY_DB_TYPE=sqlserver`); su SQL Server le tabelle Spring Batch si creano in minuscolo.
+- Runtime JDK 25; il codice resta compilato per Java 21.
+- `GOVPAY_IBAN_BATCH_INTERVALLO_CRON` imposta di nuovo l'intervallo del job.
+- Inizializzazione dello schema più robusta: nuovi tentativi se il database non è raggiungibile ed errori di SqlTool riportati nel log.
+- La password del database non compare più nei log dell'entrypoint.
+- Scansione dell'immagine con Trivy e Grype nella pipeline (#24).
+
+### Aggiornamenti dipendenze
+- `govpay-bom` **2.0.6**: Spring Boot **4.1.3**, Spring Framework **7.0.11**, Spring Security **7.1.3**, Hibernate **7.4.17**, Logback **1.6.8**.
+- `govpay-common` **2.0.5**.
+
+### Build
+- SBOM caricato su Dependency-Track.
+- Immagine di sviluppo `linkitaly/govpay-iban-batch-dev` pubblicata per le versioni SNAPSHOT.
+- Il profilo `war` produce un war deployabile su application server.
+- `sql.zip` prodotto dal profilo `dist` di govpay-bom.
+
+### Compatibilità
+**Da leggere prima di aggiornare dalla 2.0.0.**
+- **Tabelle applicative:** `sql.zip` non contiene più script per le tabelle applicative. Le tabelle `pagopa_iban_cache` e `pagopa_ec_cache` (con le sequence `seq_pagopa_iban_cache` e `seq_pagopa_ec_cache`) sono di govpay-console-api, che le crea con lo script `console-api-schema.sql` (ramo `3.10.x`). Vanno create prima di avviare il batch.
+- **Tabella non più usata:** la tabella `IBAN_PAGOPA_TEMP` e la sequence `seq_iban_pagopa_temp` della 2.0.0 non sono più usate e si possono eliminare.
+- **Metadati Spring Batch:** servono le tabelle Spring Batch 6, con la sequence `BATCH_JOB_INSTANCE_SEQ`. L'immagine Docker le crea se mancano. Fuori dal container vanno create con `schema-<database>.sql` di `sql.zip`. Le righe crescono a ogni esecuzione e vanno svecchiate periodicamente con `spring-batch-cleanup.sh`.
+- **Variabili d'ambiente rinominate:** `SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT` diventa `SPRING_DATASOURCE_HIKARI_CONNECTIONTIMEOUT`. Con il vecchio nome l'avvio fallisce ("The configuration of the pool is sealed once started").
+- **Variabili d'ambiente rimosse,** perché non lette da nessuno: `GOVPAY_BATCH_HEADERS_CHUNK_SIZE`, `GOVPAY_BATCH_METADATA_CHUNK_SIZE`, `GOVPAY_BATCH_PAYMENTS_CHUNK_SIZE`, `GOVPAY_BATCH_SKIP_LIMIT`, `GOVPAY_IBAN_LOGDIR`, `LOGGING_DIRECTORYPATH`, `LOGGING_FILE_NAME`, `LOGGING_FILEPREFIX`, oltre alla property `govpay.batch.skip-limit`.
+- **Cluster-id:** fuori dal container il default diventa il nome dell'host al posto della costante `GovPay-iban-Batch`, e cambia di conseguenza il `clusterId` negli eventi del GDE. Nel container non cambia nulla.
+
 ## 2.0.0 — 2026-07-11
 
 Release maggiore: migrazione a **Spring Boot 4.1 / Spring Framework 7**. Comporta breaking change (Jackson 3, Spring Batch 6, Hibernate 7): vedere la sezione *Compatibilità*.
