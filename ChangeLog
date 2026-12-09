@@ -1,5 +1,7 @@
 2026-12-09  Giuliano Pintori <pintori@link.it>
 
+	* [Build] Avvio sviluppo 2.0.2-SNAPSHOT.
+
 	* [Rilascio] Versione 2.0.1 per la linea GovPay 3.10. Note di rilascio,
 	con la sezione Compatibilita' per chi aggiorna dalla 2.0.0, in
 	RELEASE_NOTES.md.
